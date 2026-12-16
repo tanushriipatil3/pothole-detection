@@ -1,0 +1,7 @@
+ultralytics
+albumentations
+fastapi
+uvicorn[standard]
+python-multipart
+opencv-python-headless
+numpy
