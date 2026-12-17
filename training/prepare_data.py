@@ -20,13 +20,23 @@ def from_coco(root):
     for ann in Path(root).rglob("*.json"):
         d = json.loads(ann.read_text())
         if "annotations" not in d: continue
+        cat_map = {}
+        for c in d.get("categories", []):
+            cname = str(c.get("name", "")).lower()
+            if "crack" in cname:
+                cat_map[c["id"]] = 1
+            elif "pothole" in cname or not cat_map:
+                cat_map[c["id"]] = 0
         by_img = defaultdict(list)
         for a in d["annotations"]:
+            cls_id = cat_map.get(a.get("category_id"), 0) if cat_map else 0
+            if cls_id is None: continue
             if isinstance(a["segmentation"], list):
-                by_img[a["image_id"]] += a["segmentation"]
+                for seg in a["segmentation"]:
+                    by_img[a["image_id"]].append((cls_id, seg))
         for im in d["images"]:
             f = ann.parent / im["file_name"]
-            labels = [line(0, s, im["width"], im["height"]) for s in by_img[im["id"]] if len(s) >= 6]
+            labels = [line(cls_id, s, im["width"], im["height"]) for cls_id, s in by_img[im["id"]] if len(s) >= 6]
             if f.exists(): yield group_key(root, f.stem), f, labels
 
 def from_masks(root):
@@ -37,6 +47,7 @@ def from_masks(root):
         m = masks.get(f.stem)
         if not m or m == f: continue
         g = cv2.imread(str(m), 0)
+        if g is None: continue
         h, w = g.shape
         b = cv2.dilate((g > 127).astype(np.uint8), np.ones((3, 3), np.uint8))  # keep thin cracks
         cs, _ = cv2.findContours(b, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)

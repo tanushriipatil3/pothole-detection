@@ -1,0 +1,9 @@
+.git/
+__pycache__/
+*.py[cod]
+data/
+dataset/
+raw/
+runs/
+.venv/
+venv/

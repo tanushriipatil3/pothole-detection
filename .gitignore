@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+data/
+dataset/
+raw/
+runs/
+best_openvino_model/
+*.onnx
+.DS_Store
+Thumbs.db
