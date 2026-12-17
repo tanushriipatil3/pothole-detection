@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import base64
 import json
@@ -49,9 +51,13 @@ _subscribers: list[tuple[asyncio.AbstractEventLoop, asyncio.Queue]] = []
 _sub_lock = threading.Lock()
 
 
-def _load_cascades() -> list[cv2.CascadeClassifier]:
+def _load_cascades() -> list:
     """Load built-in OpenCV Haar cascades for face and license plate privacy blur."""
-    cascade_dir = getattr(cv2.data, "haarcascades", "")
+    clf_cls = getattr(cv2, "CascadeClassifier", None)
+    cv_data = getattr(cv2, "data", None)
+    cascade_dir = getattr(cv_data, "haarcascades", "") if cv_data is not None else ""
+    if clf_cls is None or not cascade_dir:
+        return []
     names = (
         "haarcascade_frontalface_default.xml",
         "haarcascade_profileface.xml",
@@ -61,7 +67,7 @@ def _load_cascades() -> list[cv2.CascadeClassifier]:
     for name in names:
         path = os.path.join(cascade_dir, name)
         if os.path.isfile(path):
-            clf = cv2.CascadeClassifier(path)
+            clf = clf_cls(path)
             if not clf.empty():
                 loaded.append(clf)
     return loaded
