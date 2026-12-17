@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Road damage map</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>body{margin:0;font:16px system-ui}header{padding:12px;background:#2b3038;color:#fff}header a{color:#ffd21f;margin-left:16px}#map{height:65vh}section{padding:12px}img{max-width:100%}</style>
+<header>Road damage map<a href="/camera">Open phone camera</a></header><div id="map"></div>
+<section><label>Check a photo <input type="file" id="f" accept="image/*"></label><p id="r"></p><img id="p" alt=""></section>
+<script>
+const map=L.map('map').setView([21.1458,79.0882],13);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors'}).addTo(map);
+const have=new Set();
+async function poll(){try{for(const x of await(await fetch('/reports')).json()){if(have.has(x.id))continue;have.add(x.id);
+ L.circleMarker([x.lat,x.lon],{radius:9,color:x.type=='crack'?'#b8860b':'#c62828'}).addTo(map).bindPopup(
+ `<img src="/photos/${x.id}.jpg" width="220"><br>${x.type}, ${x.severity}<br>${new Date(x.ts*1000).toLocaleString()}<br>${x.lat.toFixed(6)}, ${x.lon.toFixed(6)}`);
+ map.panTo([x.lat,x.lon])}}catch(e){}setTimeout(poll,2000)}
+poll();
+f.onchange=async()=>{if(!f.files[0])return;r.textContent='Checking';const d=new FormData();d.append('image',f.files[0]);
+ const res=await fetch('/predict',{method:'POST',body:d});if(!res.ok){r.textContent='Could not read that image.';return}
+ const j=await res.json();p.src='data:image/jpeg;base64,'+j.image;
+ r.textContent=j.detections.map(x=>`${x.type} ${x.confidence} (${x.severity})`).join(', ')||'No damage found.'};
+</script>

@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Road camera</title>
+<style>body{margin:0;background:#20242a;color:#fff;font:16px system-ui;text-align:center}#w{position:relative}video,canvas{width:100%;display:block}canvas{position:absolute;inset:0;height:100%}button{font:inherit;padding:14px 28px;margin:12px}</style>
+<div id="w"><video id="v" playsinline muted></video><canvas id="o"></canvas></div>
+<p id="s">Tap start and allow camera and location.</p><button id="b">Start</button>
+<script>
+let pos=null,seen=false,sent=0;
+b.onclick=async()=>{b.hidden=true;
+ try{v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:640}}});await v.play();}
+ catch(e){s.textContent='Camera blocked. Allow it in browser settings and reload.';return}
+ navigator.geolocation.watchPosition(p=>pos=p.coords,()=>pos=null,{enableHighAccuracy:true,maximumAge:1000});
+ navigator.wakeLock?.request('screen').catch(()=>{});loop()};
+async function loop(){
+ const t=performance.now(),c=document.createElement('canvas');
+ c.width=640;c.height=640*v.videoHeight/v.videoWidth;c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+ try{
+  const f=new FormData();f.append('image',await new Promise(r=>c.toBlob(r,'image/jpeg',.7)),'f.jpg');f.append('draw','false');
+  if(pos&&pos.accuracy<20){f.append('lat',pos.latitude);f.append('lon',pos.longitude);f.append('report',seen)}
+  const res=await fetch('/predict',{method:'POST',body:f});if(!res.ok)throw 0;
+  const j=await res.json();seen=j.detections.length>0;sent+=j.reported.length;
+  o.width=c.width;o.height=c.height;const g=o.getContext('2d');g.font='20px system-ui';
+  for(const d of j.detections){const col=d.type=='crack'?'#ffd21f':'#ff4d4d';g.beginPath();
+   d.polygon.forEach(([x,y])=>g.lineTo(x*o.width,y*o.height));g.closePath();g.fillStyle=col+'66';g.strokeStyle=col;g.fill();g.stroke();
+   g.fillStyle=col;g.fillText(`${d.type} ${d.confidence} ${d.severity}`,d.polygon[0][0]*o.width,d.polygon[0][1]*o.height)}
+  s.textContent=`${(1000/(performance.now()-t)).toFixed(1)} FPS, ${sent} reports, GPS ${pos?'±'+Math.round(pos.accuracy)+' m':'waiting'}`;
+ }catch(e){s.textContent='Server not reachable. Retrying.';await new Promise(r=>setTimeout(r,1000))}
+ requestAnimationFrame(loop)}
+</script>
