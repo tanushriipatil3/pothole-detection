@@ -115,7 +115,7 @@ Full epoch curves, confusion matrix analysis, and the known DeepCrack labelling 
 - System found / missed / false alerts: 4–6 (duplicates before cooldown fix) / 2 / uncounted
 
 ### Final 500 m+ Submission Walk *(Update After Walk)*
-- **Live URL (permanent deployment):** `<ADD HUGGING FACE SPACES / RENDER URL>`
+- **Live URL (permanent deployment):(https://pothole-detection-1-kdsj.onrender.com)
 - **Demo Video (3–5 min side-by-side):** https://drive.google.com/file/d/1KKEnpoGz18O1AO6h1J_HpwtJKJ5KARhK/view?usp=sharing *(update if re-recorded for 500 m walk)*
 - **Distance Walked:** `___ m` *(must be >= 500 m)*
 - **Actual Damage Passed:** `___` potholes, `___` cracks
