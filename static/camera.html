@@ -1,27 +1,509 @@
-<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Road camera</title>
-<style>body{margin:0;background:#20242a;color:#fff;font:16px system-ui;text-align:center}#w{position:relative}video,canvas{width:100%;display:block}canvas{position:absolute;inset:0;height:100%}button{font:inherit;padding:14px 28px;margin:12px}</style>
-<div id="w"><video id="v" playsinline muted></video><canvas id="o"></canvas></div>
-<p id="s">Tap start and allow camera and location.</p><button id="b">Start</button>
-<script>
-let pos=null,seen=false,sent=0;
-b.onclick=async()=>{b.hidden=true;
- try{v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:640}}});await v.play();}
- catch(e){s.textContent='Camera blocked. Allow it in browser settings and reload.';return}
- navigator.geolocation.watchPosition(p=>pos=p.coords,()=>pos=null,{enableHighAccuracy:true,maximumAge:1000});
- navigator.wakeLock?.request('screen').catch(()=>{});loop()};
-async function loop(){
- const t=performance.now(),c=document.createElement('canvas');
- c.width=640;c.height=640*v.videoHeight/v.videoWidth;c.getContext('2d').drawImage(v,0,0,c.width,c.height);
- try{
-  const f=new FormData();f.append('image',await new Promise(r=>c.toBlob(r,'image/jpeg',.7)),'f.jpg');f.append('draw','false');
-  if(pos&&pos.accuracy<20){f.append('lat',pos.latitude);f.append('lon',pos.longitude);f.append('report',seen)}
-  const res=await fetch('/predict',{method:'POST',body:f});if(!res.ok)throw 0;
-  const j=await res.json();seen=j.detections.length>0;sent+=j.reported.length;
-  o.width=c.width;o.height=c.height;const g=o.getContext('2d');g.font='20px system-ui';
-  for(const d of j.detections){const col=d.type=='crack'?'#ffd21f':'#ff4d4d';g.beginPath();
-   d.polygon.forEach(([x,y])=>g.lineTo(x*o.width,y*o.height));g.closePath();g.fillStyle=col+'66';g.strokeStyle=col;g.fill();g.stroke();
-   g.fillStyle=col;g.fillText(`${d.type} ${d.confidence} ${d.severity}`,d.polygon[0][0]*o.width,d.polygon[0][1]*o.height)}
-  s.textContent=`${(1000/(performance.now()-t)).toFixed(1)} FPS, ${sent} reports, GPS ${pos?'±'+Math.round(pos.accuracy)+' m':'waiting'}`;
- }catch(e){s.textContent='Server not reachable. Retrying.';await new Promise(r=>setTimeout(r,1000))}
- requestAnimationFrame(loop)}
-</script>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <title>Live Road Scanner</title>
+  <style>
+    :root {
+      --bg: #0f141b;
+      --card: #1a222d;
+      --text: #f3f6fa;
+      --muted: #9aa7b8;
+      --accent: #3b82f6;
+      --ok: #22c55e;
+      --warn: #eab308;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 15px/1.4 system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      min-height: 100dvh;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      background: var(--card);
+      border-bottom: 1px solid #283342;
+      gap: 8px;
+    }
+    header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+    header a {
+      color: #ffd21f;
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 600;
+      padding: 6px 10px;
+      border: 1px solid #ffd21f55;
+      border-radius: 8px;
+    }
+    #stage {
+      position: relative;
+      width: 100%;
+      background: #000;
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      max-height: 68dvh;
+    }
+    video, canvas {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    canvas { position: absolute; inset: 0; pointer-events: none; }
+    #toast {
+      position: absolute;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(15, 20, 27, 0.88);
+      border: 1px solid var(--ok);
+      color: #fff;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      opacity: 0;
+      transition: opacity 0.2s;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    #toast.show { opacity: 1; }
+    .panel {
+      padding: 12px 14px 18px;
+      background: var(--card);
+      border-top: 1px solid #283342;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+    .stat {
+      background: #121923;
+      border: 1px solid #263140;
+      border-radius: 10px;
+      padding: 8px 6px;
+      text-align: center;
+    }
+    .stat .val { font-size: 16px; font-weight: 700; display: block; }
+    .stat .lbl { font-size: 11px; color: var(--muted); }
+    .status-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      color: var(--muted);
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: #243040;
+      color: var(--text);
+    }
+    .pill.ok { background: #14532d; color: #86efac; }
+    .pill.warn { background: #713f12; color: #fde047; }
+    .pill.bad { background: #7f1d1d; color: #fca5a5; }
+    .controls {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    button, select {
+      font: inherit;
+      border-radius: 10px;
+      border: 1px solid #324155;
+      padding: 11px 14px;
+      cursor: pointer;
+    }
+    button.primary {
+      flex: 1;
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      font-weight: 600;
+    }
+    button.secondary {
+      background: #243040;
+      color: var(--text);
+    }
+    select { background: #121923; color: var(--text); }
+    #msg { margin: 0; font-size: 13px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Road Damage Scanner</h1>
+    <a href="/">Map Dashboard</a>
+  </header>
+
+  <div id="stage">
+    <video id="v" playsinline muted></video>
+    <canvas id="o"></canvas>
+    <div id="toast"></div>
+  </div>
+
+  <div class="panel">
+    <div class="stats">
+      <div class="stat"><span class="val" id="fpsVal">0.0</span><span class="lbl">Live FPS</span></div>
+      <div class="stat"><span class="val" id="repVal">0</span><span class="lbl">Reported</span></div>
+      <div class="stat"><span class="val" id="distVal">0 m</span><span class="lbl">Walked</span></div>
+      <div class="stat"><span class="val" id="queueVal">0</span><span class="lbl">Offline Q</span></div>
+    </div>
+
+    <div class="status-row">
+      <span id="gpsPill" class="pill warn">GPS: waiting</span>
+      <span id="netPill" class="pill ok">Online</span>
+      <span id="latVal" style="font-size:12px;">-- ms</span>
+    </div>
+
+    <div class="controls">
+      <button id="startBtn" class="primary">Start Camera &amp; GPS</button>
+      <button id="snapBtn" class="secondary" hidden>Queue Snap</button>
+      <select id="resSel" aria-label="Capture size">
+        <option value="320">Fast (320px)</option>
+        <option value="416" selected>Balanced (416px)</option>
+        <option value="640">HD (640px)</option>
+      </select>
+    </div>
+
+    <p id="msg">Tap Start and allow camera + high-accuracy GPS.</p>
+  </div>
+
+  <script>
+    const v = document.getElementById('v');
+    const o = document.getElementById('o');
+    const msg = document.getElementById('msg');
+    const toast = document.getElementById('toast');
+    const startBtn = document.getElementById('startBtn');
+    const snapBtn = document.getElementById('snapBtn');
+    const resSel = document.getElementById('resSel');
+    const fpsVal = document.getElementById('fpsVal');
+    const repVal = document.getElementById('repVal');
+    const distVal = document.getElementById('distVal');
+    const queueVal = document.getElementById('queueVal');
+    const gpsPill = document.getElementById('gpsPill');
+    const netPill = document.getElementById('netPill');
+    const latVal = document.getElementById('latVal');
+
+    const cap = document.createElement('canvas');
+    const streak = { pothole: 0, crack: 0 };
+    const lastReportMs = { pothole: 0, crack: 0 };
+    const frameTimes = [];
+
+    let running = false;
+    let pos = null;
+    let lastWalkPos = null;
+    let walkedM = 0;
+    let reportedCount = 0;
+    let syncing = false;
+
+    // IndexedDB offline queue for Bonus: Offline Mode
+    function openQueueDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open('road_offline_db', 1);
+        req.onupgradeneeded = () => {
+          if (!req.result.objectStoreNames.contains('queue')) {
+            req.result.createObjectStore('queue', { keyPath: 'id', autoIncrement: true });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function enqueueOffline(blob, lat, lon, ts) {
+      try {
+        const db = await openQueueDB();
+        const tx = db.transaction('queue', 'readwrite');
+        tx.objectStore('queue').add({ blob, lat, lon, ts });
+        await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = rej; });
+        await refreshQueueCount();
+      } catch {}
+    }
+
+    async function refreshQueueCount() {
+      try {
+        const db = await openQueueDB();
+        const count = await new Promise((res) => {
+          const req = db.transaction('queue', 'readonly').objectStore('queue').count();
+          req.onsuccess = () => res(req.result || 0);
+          req.onerror = () => res(0);
+        });
+        queueVal.textContent = String(count);
+      } catch {}
+    }
+
+    async function flushOfflineQueue() {
+      if (syncing || !navigator.onLine) return;
+      syncing = true;
+      try {
+        const db = await openQueueDB();
+        const items = await new Promise((res) => {
+          const req = db.transaction('queue', 'readonly').objectStore('queue').getAll();
+          req.onsuccess = () => res(req.result || []);
+          req.onerror = () => res([]);
+        });
+        for (const item of items) {
+          const f = new FormData();
+          f.append('image', item.blob, 'offline.jpg');
+          f.append('draw', 'false');
+          f.append('report', 'true');
+          f.append('lat', String(item.lat));
+          f.append('lon', String(item.lon));
+          f.append('ts', String(item.ts));
+          const r = await fetch('/predict', { method: 'POST', body: f });
+          if (!r.ok) break;
+          const j = await r.json();
+          reportedCount += (j.reported || []).length;
+          repVal.textContent = String(reportedCount);
+          const delTx = db.transaction('queue', 'readwrite');
+          delTx.objectStore('queue').delete(item.id);
+          await new Promise((res) => { delTx.oncomplete = res; delTx.onerror = res; });
+        }
+        await refreshQueueCount();
+      } catch {
+        // Retry later when connection stabilizes
+      } finally {
+        syncing = false;
+      }
+    }
+
+    function metresBetween(a, b) {
+      const dx = (b.longitude - a.longitude) * Math.cos(a.latitude * Math.PI / 180);
+      const dy = b.latitude - a.latitude;
+      return 111320 * Math.hypot(dy, dx);
+    }
+
+    function showToast(text) {
+      toast.textContent = text;
+      toast.classList.add('show');
+      setTimeout(() => toast.classList.remove('show'), 2200);
+    }
+
+    function updateNetBadge(online) {
+      netPill.textContent = online ? 'Online' : 'Offline (queuing)';
+      netPill.className = 'pill ' + (online ? 'ok' : 'bad');
+    }
+
+    window.addEventListener('online', () => { updateNetBadge(true); flushOfflineQueue(); });
+    window.addEventListener('offline', () => updateNetBadge(false));
+    updateNetBadge(navigator.onLine);
+    refreshQueueCount();
+
+    function updateGps(coords) {
+      pos = coords;
+      const acc = Math.round(coords.accuracy);
+      if (acc <= 15) {
+        gpsPill.textContent = `GPS ±${acc} m`;
+        gpsPill.className = 'pill ok';
+      } else if (acc <= 30) {
+        gpsPill.textContent = `GPS ±${acc} m (fair)`;
+        gpsPill.className = 'pill warn';
+      } else {
+        gpsPill.textContent = `GPS ±${acc} m (weak)`;
+        gpsPill.className = 'pill bad';
+      }
+      if (acc <= 30) {
+        if (lastWalkPos) {
+          const step = metresBetween(lastWalkPos, coords);
+          if (step >= 2 && step < 50) {
+            walkedM += step;
+            lastWalkPos = coords;
+            distVal.textContent = `${Math.round(walkedM)} m`;
+          }
+        } else {
+          lastWalkPos = coords;
+        }
+      }
+    }
+
+    startBtn.onclick = async () => {
+      if (running) {
+        running = false;
+        startBtn.textContent = 'Resume Scanner';
+        msg.textContent = 'Scanner paused.';
+        return;
+      }
+      if (!window.isSecureContext) {
+        msg.textContent = 'HTTPS is required for mobile camera and GPS. Open via your deployed HTTPS URL.';
+        return;
+      }
+      if (!v.srcObject) {
+        try {
+          v.srcObject = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 } },
+            audio: false,
+          });
+          await v.play();
+        } catch {
+          try {
+            v.srcObject = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+            await v.play();
+          } catch {
+            msg.textContent = 'Camera blocked. Allow camera permission in browser settings and reload.';
+            return;
+          }
+        }
+        navigator.geolocation.watchPosition(
+          (p) => updateGps(p.coords),
+          () => {
+            pos = null;
+            gpsPill.textContent = 'GPS blocked';
+            gpsPill.className = 'pill bad';
+          },
+          { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }
+        );
+        navigator.wakeLock?.request('screen').catch(() => {});
+      }
+      running = true;
+      startBtn.textContent = 'Pause Scanner';
+      snapBtn.hidden = false;
+      msg.textContent = 'Live segmentation active. Point camera at the road ahead.';
+      loop();
+    };
+
+    snapBtn.onclick = async () => {
+      if (!v.videoWidth) return;
+      const w = Number(resSel.value);
+      cap.width = w;
+      cap.height = Math.max(1, Math.round(w * v.videoHeight / v.videoWidth));
+      cap.getContext('2d').drawImage(v, 0, 0, cap.width, cap.height);
+      const blob = await new Promise((r) => cap.toBlob(r, 'image/jpeg', 0.72));
+      if (!pos) {
+        showToast('Waiting for GPS lock');
+        return;
+      }
+      await enqueueOffline(blob, pos.latitude, pos.longitude, Date.now() / 1000);
+      showToast('Snapshot queued for upload');
+      if (navigator.onLine) flushOfflineQueue();
+    };
+
+    function drawMasks(detections) {
+      o.width = cap.width;
+      o.height = cap.height;
+      const g = o.getContext('2d');
+      g.clearRect(0, 0, o.width, o.height);
+      g.font = 'bold 14px system-ui';
+      g.lineWidth = 2;
+
+      for (const d of detections) {
+        if (!d.polygon || d.polygon.length < 3) continue;
+        const col = d.type === 'crack' ? '#ffd21f' : '#ff4d4d';
+        g.beginPath();
+        d.polygon.forEach(([x, y], idx) => {
+          const px = x * o.width;
+          const py = y * o.height;
+          if (idx === 0) g.moveTo(px, py);
+          else g.lineTo(px, py);
+        });
+        g.closePath();
+        g.fillStyle = col + '55';
+        g.strokeStyle = col;
+        g.fill();
+        g.stroke();
+
+        const label = `${d.type} ${Math.round(d.confidence * 100)}% ${d.severity}`;
+        const lx = Math.max(4, Math.min(o.width - 140, d.polygon[0][0] * o.width));
+        const ly = Math.max(18, d.polygon[0][1] * o.height - 4);
+        const tw = g.measureText(label).width + 8;
+        g.fillStyle = 'rgba(0,0,0,0.72)';
+        g.fillRect(lx - 2, ly - 14, tw, 18);
+        g.fillStyle = col;
+        g.fillText(label, lx + 2, ly);
+      }
+    }
+
+    async function loop() {
+      if (!running) return;
+      if (!v.videoWidth || !v.videoHeight) {
+        requestAnimationFrame(loop);
+        return;
+      }
+
+      const t0 = performance.now();
+      const targetW = Number(resSel.value);
+      cap.width = targetW;
+      cap.height = Math.max(1, Math.round(targetW * v.videoHeight / v.videoWidth));
+      cap.getContext('2d').drawImage(v, 0, 0, cap.width, cap.height);
+
+      const blob = await new Promise((r) => cap.toBlob(r, 'image/jpeg', 0.65));
+      const nowMs = Date.now();
+      const confirmedTypes = Object.keys(streak).filter(
+        (t) => streak[t] >= 1 && nowMs - lastReportMs[t] > 4500
+      );
+      const gpsReady = pos && pos.accuracy <= 30;
+
+      try {
+        const f = new FormData();
+        f.append('image', blob, 'frame.jpg');
+        f.append('draw', 'false');
+        f.append('imgsz', targetW <= 320 ? '320' : '416');
+        if (gpsReady) {
+          f.append('lat', String(pos.latitude));
+          f.append('lon', String(pos.longitude));
+          if (confirmedTypes.length > 0) {
+            f.append('report', 'true');
+            f.append('report_types', confirmedTypes.join(','));
+          }
+        }
+
+        const res = await fetch('/predict', { method: 'POST', body: f });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const j = await res.json();
+        updateNetBadge(true);
+
+        const foundSet = new Set((j.detections || []).map((d) => d.type));
+        for (const t of Object.keys(streak)) {
+          streak[t] = foundSet.has(t) ? streak[t] + 1 : 0;
+        }
+        if ((j.reported || []).length > 0) {
+          for (const rt of j.reported) lastReportMs[rt] = Date.now();
+          reportedCount += j.reported.length;
+          repVal.textContent = String(reportedCount);
+          showToast('Logged: ' + j.reported.join(', '));
+        }
+
+        drawMasks(j.detections || []);
+        latVal.textContent = `${j.inference_ms ?? '--'} ms`;
+
+        const dt = performance.now() - t0;
+        frameTimes.push(dt);
+        if (frameTimes.length > 8) frameTimes.shift();
+        const avgDt = frameTimes.reduce((a, b) => a + b, 0) / frameTimes.length;
+        fpsVal.textContent = (1000 / Math.max(1, avgDt)).toFixed(1);
+
+        if (Number(queueVal.textContent) > 0) flushOfflineQueue();
+      } catch {
+        updateNetBadge(false);
+        if (gpsReady && confirmedTypes.length > 0) {
+          await enqueueOffline(blob, pos.latitude, pos.longitude, Date.now() / 1000);
+          for (const t of confirmedTypes) lastReportMs[t] = Date.now();
+          showToast('Offline: saved report locally');
+        }
+        await new Promise((r) => setTimeout(r, 700));
+      }
+
+      if (running) requestAnimationFrame(loop);
+    }
+  </script>
+</body>
+</html>

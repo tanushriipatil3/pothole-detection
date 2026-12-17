@@ -1,19 +1,503 @@
-<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Road damage map</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<style>body{margin:0;font:16px system-ui}header{padding:12px;background:#2b3038;color:#fff}header a{color:#ffd21f;margin-left:16px}#map{height:65vh}section{padding:12px}img{max-width:100%}</style>
-<header>Road damage map<a href="/camera">Open phone camera</a></header><div id="map"></div>
-<section><label>Check a photo <input type="file" id="f" accept="image/*"></label><p id="r"></p><img id="p" alt=""></section>
-<script>
-const map=L.map('map').setView([21.1458,79.0882],13);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors'}).addTo(map);
-const have=new Set();
-async function poll(){try{for(const x of await(await fetch('/reports')).json()){if(have.has(x.id))continue;have.add(x.id);
- L.circleMarker([x.lat,x.lon],{radius:9,color:x.type=='crack'?'#b8860b':'#c62828'}).addTo(map).bindPopup(
- `<img src="/photos/${x.id}.jpg" width="220"><br>${x.type}, ${x.severity}<br>${new Date(x.ts*1000).toLocaleString()}<br>${x.lat.toFixed(6)}, ${x.lon.toFixed(6)}`);
- map.panTo([x.lat,x.lon])}}catch(e){}setTimeout(poll,2000)}
-poll();
-f.onchange=async()=>{if(!f.files[0])return;r.textContent='Checking';const d=new FormData();d.append('image',f.files[0]);
- const res=await fetch('/predict',{method:'POST',body:d});if(!res.ok){r.textContent='Could not read that image.';return}
- const j=await res.json();p.src='data:image/jpeg;base64,'+j.image;
- r.textContent=j.detections.map(x=>`${x.type} ${x.confidence} (${x.severity})`).join(', ')||'No damage found.'};
-</script>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Road Damage Dashboard</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    :root {
+      --bg: #0f141b;
+      --panel: #171f2a;
+      --card: #1e2937;
+      --border: #2c3a4d;
+      --text: #f3f6fa;
+      --muted: #9aa7b8;
+      --pothole: #ef4444;
+      --crack: #eab308;
+      --accent: #3b82f6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.45 system-ui, -apple-system, sans-serif;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 16px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand h1 { margin: 0; font-size: 17px; }
+    .badge {
+      font-size: 12px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: #14532d;
+      color: #86efac;
+      font-weight: 600;
+    }
+    .nav-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .btn {
+      display: inline-block;
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+    }
+    .btn.primary { background: #ffd21f; color: #111827; border-color: #ffd21f; }
+    .btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn.danger { background: #7f1d1d; border-color: #991b1b; color: #fecaca; }
+
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      padding: 12px 16px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .kpi {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .kpi .num { font-size: 20px; font-weight: 700; display: block; }
+    .kpi .lbl { font-size: 12px; color: var(--muted); }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 1.7fr 1fr;
+      min-height: calc(100vh - 135px);
+    }
+    #mapWrap { position: relative; min-height: 58vh; }
+    #map { width: 100%; height: 100%; min-height: 58vh; }
+    .legend {
+      position: absolute;
+      bottom: 16px;
+      left: 12px;
+      z-index: 500;
+      background: rgba(15, 20, 27, 0.9);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      margin-right: 6px;
+    }
+    aside {
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      overflow-y: auto;
+      max-height: calc(100vh - 135px);
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .card h2 { margin: 0 0 10px; font-size: 15px; }
+    .filters { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+    select {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 8px;
+      font: inherit;
+      flex: 1;
+    }
+    .feed {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 260px;
+      overflow-y: auto;
+    }
+    .item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 10px;
+      background: #141b24;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      cursor: pointer;
+      gap: 8px;
+    }
+    .item:hover { border-color: var(--accent); }
+    .tag {
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+    .tag.minor { background: #14532d; color: #86efac; }
+    .tag.moderate { background: #713f12; color: #fde047; }
+    .tag.severe { background: #7f1d1d; color: #fca5a5; }
+    #preview {
+      width: 100%;
+      border-radius: 8px;
+      margin-top: 8px;
+      display: none;
+    }
+    #uploadOut { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+    .det-list { margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
+    @media (max-width: 860px) {
+      .kpis { grid-template-columns: repeat(2, 1fr); }
+      .layout { grid-template-columns: 1fr; }
+      aside { max-height: none; border-left: none; border-top: 1px solid var(--border); }
+      #map, #mapWrap { height: 55vh; min-height: 320px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>Road Damage Map</h1>
+      <span id="liveBadge" class="badge">Live</span>
+    </div>
+    <div class="nav-actions">
+      <a class="btn primary" href="/camera">Open Phone Camera</a>
+      <button id="healthBtn" class="btn active" type="button">Road Health: ON</button>
+      <button id="exportBtn" class="btn" type="button">Export JSON</button>
+      <button id="clearBtn" class="btn danger" type="button">Clear Pins</button>
+    </div>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi"><span class="num" id="kTotal">0</span><span class="lbl">Total Reports</span></div>
+    <div class="kpi"><span class="num" id="kPotholes" style="color:var(--pothole)">0</span><span class="lbl">Potholes</span></div>
+    <div class="kpi"><span class="num" id="kCracks" style="color:var(--crack)">0</span><span class="lbl">Cracks</span></div>
+    <div class="kpi"><span class="num" id="kSevere" style="color:#fca5a5">0</span><span class="lbl">Severe</span></div>
+  </section>
+
+  <div class="layout">
+    <div id="mapWrap">
+      <div id="map"></div>
+      <div class="legend">
+        <div><span class="dot" style="background:#ef4444"></span>Pothole pin</div>
+        <div><span class="dot" style="background:#eab308"></span>Crack pin</div>
+        <div><span class="dot" style="background:#22c55e"></span>Road health: Minor</div>
+        <div><span class="dot" style="background:#f97316"></span>Road health: Moderate / Cluster</div>
+        <div><span class="dot" style="background:#dc2626"></span>Road health: Severe</div>
+      </div>
+    </div>
+
+    <aside>
+      <div class="card">
+        <h2>Test Photo Upload (/predict)</h2>
+        <input type="file" id="fileInput" accept="image/*" style="width:100%">
+        <p id="uploadOut">Upload a road photo to inspect segmentation masks, severity &amp; confidence.</p>
+        <ul id="detList" class="det-list"></ul>
+        <img id="preview" alt="Prediction mask preview">
+      </div>
+
+      <div class="card">
+        <h2>Reported Detections</h2>
+        <div class="filters">
+          <select id="typeFilter" aria-label="Filter by type">
+            <option value="">All types</option>
+            <option value="pothole">Potholes</option>
+            <option value="crack">Cracks</option>
+          </select>
+          <select id="sevFilter" aria-label="Filter by severity">
+            <option value="">All severities</option>
+            <option value="minor">Minor</option>
+            <option value="moderate">Moderate</option>
+            <option value="severe">Severe</option>
+          </select>
+        </div>
+        <div id="feed" class="feed">
+          <div style="color:var(--muted)">No reports yet. Start scanning or send a POST /predict request.</div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    const map = L.map('map').setView([21.1458, 79.0882], 14);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors',
+    }).addTo(map);
+
+    const pinLayer = L.layerGroup().addTo(map);
+    const healthLayer = L.layerGroup().addTo(map);
+
+    let showHealth = true;
+    let initialFitDone = false;
+    const reportsById = new Map();
+    const markersById = new Map();
+
+    const kTotal = document.getElementById('kTotal');
+    const kPotholes = document.getElementById('kPotholes');
+    const kCracks = document.getElementById('kCracks');
+    const kSevere = document.getElementById('kSevere');
+    const feed = document.getElementById('feed');
+    const typeFilter = document.getElementById('typeFilter');
+    const sevFilter = document.getElementById('sevFilter');
+    const liveBadge = document.getElementById('liveBadge');
+    const healthBtn = document.getElementById('healthBtn');
+    const exportBtn = document.getElementById('exportBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const fileInput = document.getElementById('fileInput');
+    const uploadOut = document.getElementById('uploadOut');
+    const detList = document.getElementById('detList');
+    const preview = document.getElementById('preview');
+
+    function metresBetween(a, b) {
+      const dx = (b.lon - a.lon) * Math.cos(a.lat * Math.PI / 180);
+      const dy = b.lat - a.lat;
+      return 111320 * Math.hypot(dy, dx);
+    }
+
+    function severityWeight(s) {
+      return s === 'severe' ? 3 : s === 'moderate' ? 2 : 1;
+    }
+
+    function healthColor(score) {
+      if (score >= 4) return '#dc2626';
+      if (score >= 2) return '#f97316';
+      return '#22c55e';
+    }
+
+    function renderRoadHealth(items) {
+      healthLayer.clearLayers();
+      if (!showHealth || items.length === 0) return;
+
+      // Color each road corridor segment between nearby consecutive reports (<= 80m)
+      const sorted = [...items].sort((a, b) => a.ts - b.ts);
+      for (let i = 0; i < sorted.length; i++) {
+        const cur = sorted[i];
+        const nearby = sorted.filter((o) => metresBetween(cur, o) <= 25);
+        const clusterScore = nearby.reduce((acc, o) => acc + severityWeight(o.severity), 0);
+        L.circle([cur.lat, cur.lon], {
+          radius: 10,
+          color: healthColor(clusterScore),
+          fillColor: healthColor(clusterScore),
+          fillOpacity: 0.25,
+          weight: 1,
+        }).addTo(healthLayer);
+
+        if (i > 0) {
+          const prev = sorted[i - 1];
+          const d = metresBetween(prev, cur);
+          if (d > 0.5 && d <= 80) {
+            const segScore = severityWeight(prev.severity) + severityWeight(cur.severity);
+            L.polyline([[prev.lat, prev.lon], [cur.lat, cur.lon]], {
+              color: healthColor(segScore),
+              weight: 7,
+              opacity: 0.55,
+            }).addTo(healthLayer);
+          }
+        }
+      }
+    }
+
+    function renderAll() {
+      const tVal = typeFilter.value;
+      const sVal = sevFilter.value;
+      const all = Array.from(reportsById.values());
+
+      kTotal.textContent = String(all.length);
+      kPotholes.textContent = String(all.filter((x) => x.type === 'pothole').length);
+      kCracks.textContent = String(all.filter((x) => x.type === 'crack').length);
+      kSevere.textContent = String(all.filter((x) => x.severity === 'severe').length);
+
+      const filtered = all.filter(
+        (x) => (!tVal || x.type === tVal) && (!sVal || x.severity === sVal)
+      );
+
+      pinLayer.clearLayers();
+      markersById.clear();
+
+      for (const x of filtered) {
+        const color = x.type === 'crack' ? '#eab308' : '#ef4444';
+        const m = L.circleMarker([x.lat, x.lon], {
+          radius: 9,
+          color: '#ffffff',
+          weight: 2,
+          fillColor: color,
+          fillOpacity: 0.92,
+        }).addTo(pinLayer);
+        const areaInfo = x.area_pct ? ` (${x.area_pct}% frame)` : '';
+        m.bindPopup(
+          `<div style="min-width:210px">
+            <img src="/photos/${x.id}.jpg" style="width:100%;border-radius:6px;margin-bottom:6px">
+            <strong>${x.type.toUpperCase()}</strong> &middot; ${x.severity}${areaInfo}<br>
+            Confidence: ${(x.conf * 100).toFixed(1)}%<br>
+            Time: ${new Date(x.ts * 1000).toLocaleString()}<br>
+            GPS: ${x.lat.toFixed(6)}, ${x.lon.toFixed(6)}
+          </div>`
+        );
+        markersById.set(x.id, m);
+      }
+
+      renderRoadHealth(filtered);
+
+      if (filtered.length === 0) {
+        feed.innerHTML = '<div style="color:var(--muted)">No matching reports.</div>';
+      } else {
+        feed.innerHTML = '';
+        for (const x of [...filtered].reverse()) {
+          const el = document.createElement('div');
+          el.className = 'item';
+          el.innerHTML = `
+            <div>
+              <strong>${x.type}</strong> &middot; ${(x.conf * 100).toFixed(0)}%<br>
+              <small style="color:var(--muted)">${new Date(x.ts * 1000).toLocaleTimeString()} &middot; ${x.lat.toFixed(5)}, ${x.lon.toFixed(5)}</small>
+            </div>
+            <span class="tag ${x.severity}">${x.severity}</span>
+          `;
+          el.onclick = () => {
+            map.setView([x.lat, x.lon], Math.max(map.getZoom(), 17));
+            markersById.get(x.id)?.openPopup();
+          };
+          feed.appendChild(el);
+        }
+      }
+    }
+
+    function upsertReport(x, pan = false) {
+      if (reportsById.has(x.id)) return;
+      reportsById.set(x.id, x);
+      renderAll();
+      if (pan) map.panTo([x.lat, x.lon]);
+    }
+
+    async function loadReports(isInitial = false) {
+      try {
+        const res = await fetch('/reports');
+        if (!res.ok) return;
+        const list = await res.json();
+        let added = false;
+        let last = null;
+        for (const x of list) {
+          if (!reportsById.has(x.id)) {
+            reportsById.set(x.id, x);
+            added = true;
+            last = x;
+          }
+        }
+        if (added) {
+          renderAll();
+          if (isInitial && !initialFitDone && list.length > 0) {
+            initialFitDone = true;
+            const bounds = L.latLngBounds(list.map((r) => [r.lat, r.lon]));
+            map.fitBounds(bounds.pad(0.2), { maxZoom: 17 });
+          } else if (last) {
+            map.panTo([last.lat, last.lon]);
+          }
+        }
+      } catch {}
+    }
+
+    function connectSSE() {
+      if (!window.EventSource) return;
+      const es = new EventSource('/events');
+      es.addEventListener('open', () => { liveBadge.textContent = 'Live SSE'; });
+      es.addEventListener('report', (ev) => {
+        try {
+          const rec = JSON.parse(ev.data);
+          upsertReport(rec, true);
+        } catch {}
+      });
+      es.onerror = () => { liveBadge.textContent = 'Live Poll'; };
+    }
+
+    typeFilter.onchange = renderAll;
+    sevFilter.onchange = renderAll;
+
+    healthBtn.onclick = () => {
+      showHealth = !showHealth;
+      healthBtn.textContent = `Road Health: ${showHealth ? 'ON' : 'OFF'}`;
+      healthBtn.classList.toggle('active', showHealth);
+      renderAll();
+    };
+
+    exportBtn.onclick = () => {
+      const data = JSON.stringify(Array.from(reportsById.values()), null, 2);
+      const blob = new Blob([data], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `road_reports_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+    };
+
+    clearBtn.onclick = async () => {
+      if (!confirm('Delete all saved pins and photos from the server?')) return;
+      const res = await fetch('/reports', { method: 'DELETE' });
+      if (res.ok) {
+        reportsById.clear();
+        renderAll();
+      }
+    };
+
+    fileInput.onchange = async () => {
+      const file = fileInput.files[0];
+      if (!file) return;
+      uploadOut.textContent = 'Running segmentation...';
+      detList.innerHTML = '';
+      preview.style.display = 'none';
+
+      const fd = new FormData();
+      fd.append('image', file);
+      fd.append('draw', 'true');
+      try {
+        const res = await fetch('/predict', { method: 'POST', body: fd });
+        if (!res.ok) throw new Error();
+        const j = await res.json();
+        if (j.image) {
+          preview.src = 'data:image/jpeg;base64,' + j.image;
+          preview.style.display = 'block';
+        }
+        if (!j.detections || j.detections.length === 0) {
+          uploadOut.textContent = `No potholes or cracks detected (${j.inference_ms} ms).`;
+          return;
+        }
+        uploadOut.textContent = `Found ${j.detections.length} damage region(s) in ${j.inference_ms} ms:`;
+        for (const d of j.detections) {
+          const li = document.createElement('li');
+          li.textContent = `${d.type} — ${(d.confidence * 100).toFixed(1)}% conf, ${d.severity} (${d.area_pct}% mask)`;
+          detList.appendChild(li);
+        }
+      } catch {
+        uploadOut.textContent = 'Could not process that image.';
+      }
+    };
+
+    loadReports(true);
+    connectSSE();
+    setInterval(() => loadReports(false), 2000);
+  </script>
+</body>
+</html>
