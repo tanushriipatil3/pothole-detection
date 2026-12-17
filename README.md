@@ -45,4 +45,4 @@ FILL: distance, passed, found, missed, false alerts
 
 ## Links
 - Live link: FILL (works only while the host laptop is on)
-- Demo video: FILL
+- Demo video: - https://drive.google.com/file/d/1KKEnpoGz18O1AO6h1J_HpwtJKJ5KARhK/view?usp=sharing
