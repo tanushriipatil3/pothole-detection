@@ -39,7 +39,7 @@ Mostly 4.6-6 FPS, sometimes 2-3 FPS depending on the network. OpenVINO, 320 px i
 ## Field test
 - Distance: short, not measured (below the required 500 m)
 - Damage present (potholes and cracks): 2
-- Found / missed / false alerts: not counted
+- Found / missed / false alerts: 4-6 / 2/dont know
 - Report locations varied with GPS accuracy.
 
 ## Links
