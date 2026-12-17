@@ -16,6 +16,33 @@ Dashboard `/`, phone camera `/camera` (needs HTTPS), API `POST /predict`.
 - Reports need detections in two consecutive frames and GPS accuracy under 20 m.
 - Duplicate: same type within 8 m in the last 10 minutes.
 - Severity by mask share of frame: under 2% minor, under 8% moderate, else severe.
+## Datasets
+- Potholes Detection Segmentation (Roboflow), 780 images, CC BY 4.0
+- keremberke/pothole-segmentation, 90 images, CC BY 4.0
+- DeepCrack, 537 images, non-commercial research and education only
 
-## To fill in
-Datasets and licences, test mAP per class, FPS, road test (passed / found / missed / wrong), live link, demo video.
+Pothole sets give mask labels for potholes; DeepCrack adds the crack class.
+
+## Results (test set)
+| Class | Mask mAP@50 | Mask mAP@50-95 |
+|---|---|---|
+| pothole | 75.7% | 40.7% |
+| crack | 56.6% | 27.5% |
+
+See training_report.md, including a known DeepCrack labelling issue.
+
+## Live speed
+FILL FPS. OpenVINO, 320 px input, laptop CPU through Cloudflare Tunnel.
+
+To create the OpenVINO model:
+
+    pip install openvino
+    yolo export model=best.pt format=openvino dynamic=True
+    set MODEL=best_openvino_model
+
+## Real road test
+FILL: distance, passed, found, missed, false alerts
+
+## Links
+- Live link: FILL (works only while the host laptop is on)
+- Demo video: FILL
